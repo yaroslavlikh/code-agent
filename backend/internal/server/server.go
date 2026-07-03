@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/yaroslavlikh/code-agent/backend/internal/logger"
@@ -72,5 +73,24 @@ func (s *Server) handleQuestion() http.HandlerFunc {
 		}
 
 		s.log.Debug().Str("question", req.Message).Str("workspace_root", req.WorkspaceRoot).Str("selected_file", req.SelectedFile).Any("metadata", req.Metadata).Msg("Received question")
+		w.WriteHeader(http.StatusContinue)
+		json.NewEncoder(w).Encode(
+			map[string]string{
+				"request_id": "id",
+				"status":     "accepted",
+			},
+		)
+		if flush, ok := w.(http.Flusher); ok {
+			flush.Flush()
+		}
+
+		time.Sleep(5 * time.Second) // ну типо он здесь чет делает, ну а хули
+
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(
+			map[string]string{
+				"startus": "ok",
+			},
+		)
 	}
 }
