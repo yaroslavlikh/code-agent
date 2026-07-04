@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/yaroslavlikh/code-agent/backend/internal/client"
 	"github.com/yaroslavlikh/code-agent/backend/internal/logger"
 )
 
@@ -14,6 +15,7 @@ type Server struct {
 	router *mux.Router
 	log    *logger.Logger
 	config *Config
+	client *client.Client
 }
 
 func NewServer(logger *logger.Logger, config *Config) *Server {
@@ -73,6 +75,7 @@ func (s *Server) handleQuestion() http.HandlerFunc {
 		}
 
 		s.log.Debug().Str("question", req.Message).Str("workspace_root", req.WorkspaceRoot).Str("selected_file", req.SelectedFile).Any("metadata", req.Metadata).Msg("Received question")
+
 		w.WriteHeader(http.StatusContinue)
 		json.NewEncoder(w).Encode(
 			map[string]string{
