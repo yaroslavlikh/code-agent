@@ -38,7 +38,8 @@ func (s *Server) Start(ctx context.Context) error {
 
 func (s *Server) configureRouter(ctx context.Context) {
 	s.router.HandleFunc("/", s.handleRoot())
-	s.router.HandleFunc("/q", s.handleQuestion(ctx))
+	s.router.HandleFunc("/q", s.handleQuestion(ctx)).Methods("POST")
+	s.router.HandleFunc("/result/{req_id}", s.handleResult()).Methods("GET")
 }
 
 func (s *Server) handleRoot() http.HandlerFunc {
@@ -74,24 +75,30 @@ func (s *Server) handleQuestion(ctx context.Context) http.HandlerFunc {
 			http.Error(w, "Invalid json: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-
 		s.log.Debug().Str("question", req.Message).Str("workspace_root", req.WorkspaceRoot).Str("selected_file", req.SelectedFile).Any("metadata", req.Metadata).Msg("Received question")
+
+		request_id, err := s.service.ProcessQuestion(ctx, req.Message, req.WorkspaceRoot, req.SelectedFile, req.Metadata)
+		if err != nil {
+			s.log.Error().Err(err).Msg("Failed to start question processing")
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 
 		w.WriteHeader(http.StatusAccepted)
 		json.NewEncoder(w).Encode(
 			map[string]string{
-				"request_id": "req_test",
+				"request_id": request_id,
 				"status":     "accepted",
 			},
 		)
-		if flush, ok := w.(http.Flusher); ok {
-			flush.Flush()
-		}
+	}
+}
 
-		_, err := s.service.ProcessQuestion(ctx, req.Message, req.WorkspaceRoot, req.SelectedFile, req.Metadata)
-		if err != nil {
-			s.log.Error().Err(err).Msg("Failed to process question")
-		}
+func (s *Server) handleResult() http.HandlerFunc {
+
+	return func(w http.ResponseWriter, r *http.Request) {
+		vars := mux.Vars(r)
+		_ = vars["req_id"]
 
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(

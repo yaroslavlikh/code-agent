@@ -22,36 +22,40 @@ func NewService(client *client.Client, logger *logger.Logger) *Service {
 }
 
 func (s *Service) ProcessQuestion(ctx context.Context, message, workspaceRoot, selectedFile string, metadata map[string]string) (string, error) {
-	resp, err := s.Client.Post(ctx, "/q", nil)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
+	go func() {
+		resp, err := s.Client.Post(ctx, "/q", nil)
+		if err != nil {
+			s.log.Error().Err(err).Msg("Failed to send Post request")
+			return
+		}
+		defer resp.Body.Close()
 
-	type Request struct {
-		RequestID     string            `json:"request_id"`
-		Message       string            `json:"message"`
-		WorkspaceRoot string            `json:"workspace_root"`
-		SelectedFile  string            `json:"selected_file"`
-		Metadata      map[string]string `json:"metadata"`
-	}
+		type Request struct {
+			RequestID     string            `json:"request_id"`
+			Message       string            `json:"message"`
+			WorkspaceRoot string            `json:"workspace_root"`
+			SelectedFile  string            `json:"selected_file"`
+			Metadata      map[string]string `json:"metadata"`
+		}
 
-	req := Request{
-		RequestID:     "req_test",
-		Message:       message,
-		WorkspaceRoot: workspaceRoot,
-		SelectedFile:  selectedFile,
-		Metadata:      metadata,
-	}
+		req := Request{
+			RequestID:     "req_test",
+			Message:       message,
+			WorkspaceRoot: workspaceRoot,
+			SelectedFile:  selectedFile,
+			Metadata:      metadata,
+		}
 
-	var buf bytes.Buffer
-	encoder := json.NewEncoder(&buf)
-	err = encoder.Encode(req)
-	if err != nil {
-		return "", err
-	}
+		var buf bytes.Buffer
+		encoder := json.NewEncoder(&buf)
+		err = encoder.Encode(req)
+		if err != nil {
+			s.log.Error().Err(err).Msg("Failed to encode json")
+			return
+		}
 
-	s.Client.Post(ctx, "/", &buf)
+		s.Client.Post(ctx, "/", &buf)
+	}()
 
-	return "", nil
+	return "req_test", nil
 }
