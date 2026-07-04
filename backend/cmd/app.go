@@ -2,21 +2,24 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"io"
-	"os"
 
 	"github.com/yaroslavlikh/code-agent/backend/internal/client"
 	"github.com/yaroslavlikh/code-agent/backend/internal/logger"
+	"github.com/yaroslavlikh/code-agent/backend/internal/server"
+	"github.com/yaroslavlikh/code-agent/backend/internal/service"
 )
 
 func main() {
+	ctx := context.Background()
+
 	log := logger.NewLogger()
 	log.Info().Msg("Logger initialized")
 
-	// serverConfig := &server.Config{
-	// 	Bindaddr: ":8080",
-	// }
+	serverConfig := &server.Config{
+		Bindaddr: ":8000",
+	}
 
 	var buf bytes.Buffer
 	err := json.NewEncoder(&buf).Encode(map[string]interface{}{
@@ -33,16 +36,11 @@ func main() {
 		panic(err)
 	}
 	client := client.NewClient(log)
-	resp, err := client.Post("/", &buf)
-	if err != nil {
-		log.Error().Err(err).Msg("Failed to send request")
-		return
-	}
-	defer resp.Body.Close()
-	io.Copy(os.Stdout, resp.Body)
 
-	// server := server.NewServer(log, serverConfig)
-	// if err := server.Start(); err != nil {
-	// 	log.Error().Err(err).Msg("Failed to start server")
-	// }
+	service := service.NewService(client, log)
+
+	server := server.NewServer(service, log, serverConfig)
+	if err := server.Start(ctx); err != nil {
+		log.Error().Err(err).Msg("Failed to start server")
+	}
 }

@@ -43,16 +43,16 @@ func NewClient(logger *logger.Logger) *Client {
 	}
 }
 
-func (c *Client) Get(url string) (*http.Response, error) {
-	return c.doRequest("GET", url, nil)
+func (c *Client) Get(ctx context.Context, url string) (*http.Response, error) {
+	return c.doRequest(ctx, "GET", url, nil)
 }
 
-func (c *Client) Post(url string, body io.Reader) (*http.Response, error) {
-	return c.doRequest("POST", url, body)
+func (c *Client) Post(ctx context.Context, url string, body io.Reader) (*http.Response, error) {
+	return c.doRequest(ctx, "POST", url, body)
 }
 
-func (c *Client) doRequest(method, url string, body io.Reader) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(context.Background(), method, c.baseURL+url, body)
+func (c *Client) doRequest(ctx context.Context, method, url string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+url, body)
 	if err != nil {
 		return nil, err
 	}

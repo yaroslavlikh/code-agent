@@ -1,43 +1,44 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/gorilla/mux"
-	"github.com/yaroslavlikh/code-agent/backend/internal/client"
 	"github.com/yaroslavlikh/code-agent/backend/internal/logger"
+	"github.com/yaroslavlikh/code-agent/backend/internal/service"
 )
 
 type Server struct {
-	router *mux.Router
-	log    *logger.Logger
-	config *Config
-	client *client.Client
+	router  *mux.Router
+	log     *logger.Logger
+	config  *Config
+	service *service.Service
 }
 
-func NewServer(logger *logger.Logger, config *Config) *Server {
+func NewServer(service *service.Service, logger *logger.Logger, config *Config) *Server {
 	router := mux.NewRouter()
 
 	return &Server{
-		router: router,
-		config: config,
-		log:    logger,
+		router:  router,
+		service: service,
+		config:  config,
+		log:     logger,
 	}
 }
 
-func (s *Server) Start() error {
-	s.configureRouter()
+func (s *Server) Start(ctx context.Context) error {
+	s.configureRouter(ctx)
 
 	s.log.Info().Msg("Starting server...")
 	return http.ListenAndServe(s.config.Bindaddr, s.router)
 }
 
-func (s *Server) configureRouter() {
+func (s *Server) configureRouter(ctx context.Context) {
 	s.router.HandleFunc("/", s.handleRoot())
-	s.router.HandleFunc("/q", s.handleQuestion())
+	s.router.HandleFunc("/q", s.handleQuestion(ctx))
 }
 
 func (s *Server) handleRoot() http.HandlerFunc {
@@ -47,7 +48,7 @@ func (s *Server) handleRoot() http.HandlerFunc {
 	}
 }
 
-func (s *Server) handleQuestion() http.HandlerFunc {
+func (s *Server) handleQuestion(ctx context.Context) http.HandlerFunc {
 	// Потестить
 	// curl.exe -X POST -d '{
 	//    \"message\": \"Объясни, что делает файл src/parser.py\",
@@ -76,10 +77,10 @@ func (s *Server) handleQuestion() http.HandlerFunc {
 
 		s.log.Debug().Str("question", req.Message).Str("workspace_root", req.WorkspaceRoot).Str("selected_file", req.SelectedFile).Any("metadata", req.Metadata).Msg("Received question")
 
-		w.WriteHeader(http.StatusContinue)
+		w.WriteHeader(http.StatusAccepted)
 		json.NewEncoder(w).Encode(
 			map[string]string{
-				"request_id": "id",
+				"request_id": "req_test",
 				"status":     "accepted",
 			},
 		)
@@ -87,12 +88,15 @@ func (s *Server) handleQuestion() http.HandlerFunc {
 			flush.Flush()
 		}
 
-		time.Sleep(5 * time.Second) // ну типо он здесь чет делает, ну а хули
+		_, err := s.service.ProcessQuestion(ctx, req.Message, req.WorkspaceRoot, req.SelectedFile, req.Metadata)
+		if err != nil {
+			s.log.Error().Err(err).Msg("Failed to process question")
+		}
 
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(
 			map[string]string{
-				"startus": "ok",
+				"status": "ok",
 			},
 		)
 	}
