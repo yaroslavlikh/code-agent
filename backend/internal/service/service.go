@@ -23,6 +23,7 @@ func NewService(client *client.Client, logger *logger.Logger) *Service {
 
 func (s *Service) ProcessQuestion(ctx context.Context, message, workspaceRoot, selectedFile string, metadata map[string]string) (string, error) {
 	go func() {
+
 		resp, err := s.Client.Post(ctx, "/q", nil)
 		if err != nil {
 			s.log.Error().Err(err).Msg("Failed to send Post request")
@@ -58,4 +59,8 @@ func (s *Service) ProcessQuestion(ctx context.Context, message, workspaceRoot, s
 	}()
 
 	return "req_test", nil
+}
+
+func (s *Service) ResultQuestion(request_id string) {
+
 }
