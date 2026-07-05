@@ -19,7 +19,9 @@ def create_llm_client(config: dict | None = None):
     try:
         from google import genai
     except Exception as exc:
-        raise RuntimeError("google-genai не установлено долбаеб нажми pip install google-genai") from exc
+        raise RuntimeError(
+            "google-genai не установлено долбаеб нажми pip install google-genai"
+        ) from exc
 
     return genai.Client(api_key=config["api_key"])
 

@@ -1,3 +1,6 @@
 backend/bin/
 go.sum
-backend/test/__pycache__
+.env
+
+__pycache__/
+*.py[cod]
