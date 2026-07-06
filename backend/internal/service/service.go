@@ -1,66 +1,78 @@
 package service
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 
 	"github.com/yaroslavlikh/code-agent/backend/internal/client"
 	"github.com/yaroslavlikh/code-agent/backend/internal/logger"
 )
 
 type Service struct {
-	log    *logger.Logger
-	Client *client.Client
+	log     *logger.Logger
+	Client  *client.Client
+	queue   *Queue
+	updater Updater
 }
 
-func NewService(client *client.Client, logger *logger.Logger) *Service {
+func NewService(client *client.Client, queue *Queue, logger *logger.Logger) *Service {
 	return &Service{
-		Client: client,
-		log:    logger,
+		Client:  client,
+		log:     logger,
+		queue:   queue,
+		updater: NewJsonUpdater("result/"),
 	}
 }
 
 func (s *Service) ProcessQuestion(ctx context.Context, message, workspaceRoot, selectedFile string, metadata map[string]string) (string, error) {
+	req_id, err := s.queue.Add()
+	if err != nil {
+		return "", err
+	}
 	go func() {
-
-		resp, err := s.Client.Post(ctx, "/q", nil)
+		status, err := s.Client.CallOrchestrator(ctx,
+			req_id, message, workspaceRoot, selectedFile, metadata)
 		if err != nil {
-			s.log.Error().Err(err).Msg("Failed to send Post request")
-			return
-		}
-		defer resp.Body.Close()
-
-		type Request struct {
-			RequestID     string            `json:"request_id"`
-			Message       string            `json:"message"`
-			WorkspaceRoot string            `json:"workspace_root"`
-			SelectedFile  string            `json:"selected_file"`
-			Metadata      map[string]string `json:"metadata"`
+			s.log.Error().Err(err).Msg("Failed to call orchestrator")
 		}
 
-		req := Request{
-			RequestID:     "req_test",
-			Message:       message,
-			WorkspaceRoot: workspaceRoot,
-			SelectedFile:  selectedFile,
-			Metadata:      metadata,
-		}
-
-		var buf bytes.Buffer
-		encoder := json.NewEncoder(&buf)
-		err = encoder.Encode(req)
-		if err != nil {
-			s.log.Error().Err(err).Msg("Failed to encode json")
-			return
-		}
-
-		s.Client.Post(ctx, "/", &buf)
+		s.queue.Set(req_id, status)
 	}()
 
-	return "req_test", nil
+	return req_id, nil
 }
 
-func (s *Service) ResultQuestion(request_id string) {
+func (s *Service) ResultQuestion(request_id string) error {
+	_, err := s.queue.Check(request_id)
+	if err != nil {
+		return err
+	}
 
+	return nil
+}
+
+func (s *Service) ProcessUpdate(req_id string, req *UpdateRequest) error {
+	_, err := s.queue.Check(req_id)
+	if err != nil {
+		return err
+	}
+
+	err = s.queue.Set(req_id, "waiting_confirmation")
+	if err != nil {
+		return err
+	}
+
+	err = s.updater.Add(req_id, &UpdateResponce{
+		Request_id:   req.Request_id,
+		Status:       "waiting_confirmation",
+		Preview_type: req.Action,
+		Path:         req.Path,
+		Old_content:  req.Old_content,
+		New_content:  req.New_content,
+		Message:      "-",
+	})
+	if err != nil {
+		return err
+	}
+
+	return nil
 }
