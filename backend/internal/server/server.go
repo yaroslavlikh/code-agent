@@ -38,8 +38,11 @@ func (s *Server) Start(ctx context.Context) error {
 
 func (s *Server) configureRouter(ctx context.Context) {
 	s.router.HandleFunc("/", s.handleRoot())
+
 	s.router.HandleFunc("/q", s.handleQuestion(ctx)).Methods("POST")
 	s.router.HandleFunc("/result/{req_id}", s.handleResult()).Methods("GET")
+
+	s.router.HandleFunc("/update/{req_id}", s.handleUpdate()).Methods("POST")
 }
 
 func (s *Server) handleRoot() http.HandlerFunc {
@@ -99,6 +102,31 @@ func (s *Server) handleResult() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		vars := mux.Vars(r)
 		_ = vars["req_id"]
+
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(
+			map[string]string{
+				"status": "ok",
+			},
+		)
+	}
+}
+
+func (s *Server) handleUpdate() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		vars := mux.Vars(r)
+		req_id := vars["req_id"]
+
+		var req service.UpdateRequest
+		decoder := json.NewDecoder(r.Body)
+		err := decoder.Decode(&req)
+
+		err = s.service.ProcessUpdate(req_id, &req)
+		if err != nil {
+			s.log.Error().Err(err).Msg("Failed to update from orchestrator")
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(

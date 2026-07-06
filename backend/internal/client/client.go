@@ -1,7 +1,9 @@
 package client
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -43,11 +45,56 @@ func NewClient(logger *logger.Logger) *Client {
 	}
 }
 
-func (c *Client) Get(ctx context.Context, url string) (*http.Response, error) {
+func (c *Client) CallOrchestrator(ctx context.Context, requestId, message, workspace, selectedFile string, metadata map[string]string) (string, error) {
+	type Request struct {
+		RequestID     string            `json:"request_id"`
+		Message       string            `json:"message"`
+		WorkspaceRoot string            `json:"workspace_root"`
+		SelectedFile  string            `json:"selected_file"`
+		Metadata      map[string]string `json:"metadata"`
+	}
+
+	req := Request{
+		RequestID:     requestId,
+		Message:       message,
+		WorkspaceRoot: workspace,
+		SelectedFile:  selectedFile,
+		Metadata:      metadata,
+	}
+
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	err := encoder.Encode(req)
+	if err != nil {
+		return "", err
+	}
+
+	resp, err := c.post(ctx, "/q", nil)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	type Responce struct {
+		RequestId string `json:"request_id"`
+		Status    string `json:"status"`
+	}
+
+	var body_json Responce
+	decoder := json.NewDecoder(resp.Body)
+	err = decoder.Decode(&body_json)
+	if err != nil {
+		return "", err
+	}
+
+	return body_json.Status, nil
+}
+
+func (c *Client) get(ctx context.Context, url string) (*http.Response, error) {
 	return c.doRequest(ctx, "GET", url, nil)
 }
 
-func (c *Client) Post(ctx context.Context, url string, body io.Reader) (*http.Response, error) {
+func (c *Client) post(ctx context.Context, url string, body io.Reader) (*http.Response, error) {
 	return c.doRequest(ctx, "POST", url, body)
 }
 
