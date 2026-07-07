@@ -1,0 +1,6 @@
+backend/bin/
+go.sum
+.env
+
+__pycache__/
+*.py[cod]
