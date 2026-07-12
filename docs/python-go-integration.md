@@ -1,141 +1,190 @@
 # Интеграция Python-агента с Go backend
 
-## 1. Назначение
-
-Этот документ фиксирует границу между Go backend и Python-агентом.
-
-Целевая цепочка запроса:
+## 1. Целевая архитектура
 
 ```text
 VS Code Extension
     -> Go backend
     -> gRPC
     -> Python agent
-    -> Gemini
+    -> LLM
     -> Python agent
     -> gRPC
     -> Go backend
     -> VS Code Extension
 ```
 
-Python не взаимодействует с UI напрямую. Go не содержит LLM-логику и не знает детали
-промптов или сценариев агента.
+Go является доверенной границей workspace. Python не взаимодействует с UI и файловой
+системой пользовательского проекта в интеграционном режиме.
 
-Текущие `agent/cli.py` и `agent/bridge.py` остаются локальными инструментами для разработки
-и тестирования. В целевой цепочке они не используются.
+Текущие `agent/cli.py`, `agent/bridge.py`, `agent/runner.py` и `agent/tools` остаются локальным
+стендом для автономной разработки Python-агента. Go backend их не вызывает.
 
-## 2. Ответственность компонентов
+## 2. Разделение ответственности
 
 ### VS Code Extension
 
-- отправляет пользовательское сообщение в Go backend;
-- передает путь открытого workspace и выбранного файла;
-- показывает обычный ответ, preview или diff;
-- отправляет подтверждение или отказ пользователя.
+- отправляет сообщение пользователя в Go;
+- передает текущий workspace и выбранный файл;
+- показывает ответ, preview и diff;
+- отправляет approve или reject.
 
 ### Go backend
 
-- предоставляет API для VS Code Extension;
-- генерирует уникальный `request_id`;
-- хранит внешний статус запроса;
-- управляет очередью запросов;
-- вызывает Python-агент по gRPC;
-- передает результат Python-агента в UI;
-- передает подтверждение пользователя обратно Python-агенту;
-- задает deadline и обрабатывает недоступность Python-сервиса.
+- предоставляет API для Extension;
+- генерирует `request_id` и хранит статус запроса;
+- проверяет и нормализует все пути;
+- запрещает выход за пределы workspace, включая symlink;
+- проверяет существование, размер и тип файла;
+- читает файлы и передает их содержимое Python;
+- генерирует preview и diff;
+- хранит подготовленные изменения;
+- проверяет, что файл не изменился после preview;
+- применяет изменения только после approve;
+- вызывает Python по gRPC и обрабатывает его недоступность.
 
 ### Python agent
 
-- классифицирует запрос;
+- классифицирует пользовательский запрос;
+- определяет необходимые целевые файлы;
+- получает от Go уже проверенный файловый контекст;
 - вызывает нужный LLM-сценарий;
-- проверяет, что пути находятся внутри workspace;
-- читает необходимые файлы;
-- формирует ответ, содержимое нового файла или diff;
-- хранит подготовленные изменения до подтверждения;
-- применяет изменение только после `approve`;
-- возвращает структурированные ошибки.
+- валидирует структурированный ответ LLM через Pydantic;
+- возвращает текстовый ответ, содержимое нового файла или новую версию существующего файла;
+- не открывает, не создает и не изменяет файлы в интеграционном режиме.
 
-Для MVP файловые операции остаются на стороне Python, потому что они уже реализованы в
-`agent/tools`. Go может выполнять дополнительную проверку входных данных, но Python обязан
-самостоятельно проверять границы workspace перед каждой файловой операцией.
+## 3. Почему файловая безопасность находится в Go
 
-## 3. Транспорт
+Go уже принимает `workspace_root` от Extension и управляет жизненным циклом запроса. Поэтому
+в одном месте должны находиться:
 
-Для связи Go и Python используется gRPC.
+- доверенная граница workspace;
+- файловые операции;
+- pending-изменения;
+- подтверждение пользователя;
+- защита от race condition между preview и apply.
 
-Рекомендуемый адрес Python-сервиса:
-
-```text
-127.0.0.1:50051
-```
-
-Адрес должен настраиваться через переменную окружения:
-
-```text
-AGENT_GRPC_ADDR=127.0.0.1:50051
-```
-
-Python-сервис запускается один раз и обслуживает несколько запросов. Нельзя запускать новый
-Python-процесс для каждого сообщения: это увеличит задержку и уничтожит ожидающие
-подтверждения изменения.
-
-Go должен устанавливать deadline для `ProcessRequest`. Для MVP рекомендуемое значение —
-120 секунд. Для `ConfirmChange` достаточно 10 секунд.
+Результат LLM всегда считается недоверенным. Go обязан проверять путь из ответа Python и не
+должен применять изменение, если путь отличается от ранее проверенного `target_path`.
 
 ## 4. gRPC API
 
-Минимальный сервис состоит из трех методов:
+Минимальный Python-сервис:
 
 ```protobuf
 service AgentService {
-  rpc ProcessRequest(ProcessRequest) returns (AgentResponse);
-  rpc ConfirmChange(ConfirmRequest) returns (ConfirmResponse);
+  rpc ClassifyRequest(ClassifyRequest) returns (ClassifyResponse);
+  rpc ExecuteRequest(ExecuteRequest) returns (ExecuteResponse);
   rpc Health(HealthRequest) returns (HealthResponse);
 }
 ```
 
-Файл `.proto` должен храниться в общей папке проекта, например:
+Общий контракт хранится в одном файле:
 
 ```text
 proto/agent.proto
 ```
 
-Go и Python генерируют типы из одного файла. Нельзя отдельно описывать одинаковые структуры
-в двух языках вручную.
+Go и Python генерируют типы из этого файла. Одинаковые структуры нельзя независимо
+описывать вручную в двух языках.
 
-## 5. ProcessRequest
+Рекомендуемый адрес Python-сервиса:
 
-Go вызывает `ProcessRequest`, когда пользователь отправляет новое сообщение.
+```text
+AGENT_GRPC_ADDR=127.0.0.1:50051
+```
 
-### Запрос
+Python-сервис запускается один раз. Go не должен создавать новый Python-процесс для каждого
+запроса.
+
+## 5. ClassifyRequest
+
+Первый вызов определяет сценарий и файлы, которые могут понадобиться агенту.
 
 ```protobuf
-message ProcessRequest {
+message ClassifyRequest {
   string request_id = 1;
   string message = 2;
-  string workspace_root = 3;
-  string selected_file = 4;
-  map<string, string> metadata = 5;
+  string selected_file = 3;
+}
+
+enum RequestType {
+  REQUEST_TYPE_UNSPECIFIED = 0;
+  REQUEST_TYPE_CHAT = 1;
+  REQUEST_TYPE_EXPLAIN_FILE = 2;
+  REQUEST_TYPE_CREATE_FILE = 3;
+  REQUEST_TYPE_EDIT_FILE = 4;
+  REQUEST_TYPE_ERROR = 5;
+}
+
+message AgentError {
+  string code = 1;
+  string message = 2;
+}
+
+message ClassifyResponse {
+  string request_id = 1;
+  RequestType request_type = 2;
+  bool requires_files = 3;
+  repeated string target_files = 4;
+  bool needs_confirmation = 5;
+  string reason = 6;
+  AgentError error = 7;
 }
 ```
 
-Правила:
+`target_files` — только предположение агента. После получения ответа Go проверяет каждый путь
+относительно workspace. Python не получает абсолютный путь workspace.
 
-- `request_id` генерирует Go;
-- `message` не может быть пустым;
-- `workspace_root` передается абсолютным путем;
-- пустой `selected_file` означает, что файл не выбран;
-- путь в `selected_file` должен быть относительным к workspace;
-- повторный активный `request_id` считается ошибкой.
+Пример:
 
-### Ответ
+```json
+{
+  "request_id": "req_001",
+  "request_type": "REQUEST_TYPE_EXPLAIN_FILE",
+  "requires_files": true,
+  "target_files": ["src/parser.py"],
+  "needs_confirmation": false
+}
+```
+
+## 6. Подготовка контекста в Go
+
+После классификации Go выполняет алгоритмическую часть.
+
+Для `chat` файловый контекст не нужен.
+
+Для `explain_file` и `edit_file` Go:
+
+1. проверяет путь;
+2. проверяет существование файла;
+3. проверяет размер и отсутствие бинарного содержимого;
+4. читает файл;
+5. при необходимости читает явно связанные файлы на один уровень;
+6. передает содержимое Python через `ExecuteRequest`.
+
+Для `create_file` Go:
+
+1. проверяет целевой путь;
+2. проверяет, что файл еще не существует;
+3. не создает файл до approve;
+4. передает Python только нормализованный относительный `target_path`.
+
+## 7. ExecuteRequest
 
 ```protobuf
-enum AgentStatus {
-  AGENT_STATUS_UNSPECIFIED = 0;
-  AGENT_STATUS_SUCCESS = 1;
-  AGENT_STATUS_WAITING_CONFIRMATION = 2;
-  AGENT_STATUS_ERROR = 3;
+message FileContext {
+  string path = 1;
+  string language = 2;
+  string content = 3;
+}
+
+message ExecuteRequest {
+  string request_id = 1;
+  RequestType request_type = 2;
+  string message = 3;
+  string target_path = 4;
+  repeated FileContext files = 5;
 }
 
 enum AgentAction {
@@ -145,269 +194,151 @@ enum AgentAction {
   AGENT_ACTION_EDIT_FILE = 3;
 }
 
-message AgentError {
-  string code = 1;
-  string message = 2;
-}
-
-message AgentResponse {
+message ExecuteResponse {
   string request_id = 1;
-  AgentStatus status = 2;
-  AgentAction action = 3;
-  string answer = 4;
-  string path = 5;
-  string content = 6;
-  string diff = 7;
-  string explanation = 8;
-  AgentError error = 9;
+  AgentAction action = 2;
+  string answer = 3;
+  string path = 4;
+  string content = 5;
+  string new_content = 6;
+  string explanation = 7;
+  AgentError error = 8;
 }
 ```
 
-Поля, которые не относятся к выбранному `action`, остаются пустыми.
+Поля ответа:
 
-### Обычный ответ или объяснение файла
+- `chat` и `explain_file` используют `answer`;
+- `create_file` использует `path` и `content`;
+- `edit_file` использует `path` и `new_content`;
+- `path` обязан совпадать с `target_path` из запроса;
+- Python не возвращает абсолютные пути;
+- Python не генерирует diff и не применяет изменение.
 
-```json
-{
-  "request_id": "req_001",
-  "status": "AGENT_STATUS_SUCCESS",
-  "action": "AGENT_ACTION_CHAT",
-  "answer": "Файл отвечает за создание Gemini-клиента."
-}
-```
+## 8. Обработка результата в Go
 
-### Создание файла
+### Chat и explain_file
 
-Python пока не создает файл. Он сохраняет подготовленное изменение по `request_id` и
-возвращает preview:
+Go передает `answer` в Extension и завершает запрос со статусом `success`.
 
-```json
-{
-  "request_id": "req_002",
-  "status": "AGENT_STATUS_WAITING_CONFIRMATION",
-  "action": "AGENT_ACTION_CREATE_FILE",
-  "path": "src/utils/date.py",
-  "content": "def format_date(value):\n    ...\n",
-  "explanation": "Добавлена функция форматирования даты."
-}
-```
+### Create file
 
-### Изменение файла
+Go:
 
-Python пока не записывает новую версию. Он сохраняет подготовленное изменение и возвращает
-diff:
+1. проверяет совпадение `response.path` и ранее проверенного `target_path`;
+2. сохраняет `content` как pending-изменение;
+3. возвращает Extension preview и статус `waiting_confirmation`;
+4. после approve повторно проверяет путь и создает файл;
+5. после reject удаляет pending-изменение без записи.
 
-```json
-{
-  "request_id": "req_003",
-  "status": "AGENT_STATUS_WAITING_CONFIRMATION",
-  "action": "AGENT_ACTION_EDIT_FILE",
-  "path": "src/client.py",
-  "diff": "--- a/src/client.py\n+++ b/src/client.py\n...",
-  "explanation": "Добавлен retry."
-}
-```
+### Edit file
 
-## 6. ConfirmChange
+Go:
 
-Go вызывает `ConfirmChange` только для ответа со статусом
-`AGENT_STATUS_WAITING_CONFIRMATION`.
+1. проверяет совпадение пути;
+2. строит diff между исходным `content` и `new_content`;
+3. сохраняет новую версию и SHA-256 исходного файла;
+4. возвращает Extension diff и статус `waiting_confirmation`;
+5. после approve проверяет SHA-256 и заменяет файл;
+6. после reject удаляет pending-изменение.
 
-### Запрос
+Python повторно не вызывается для approve или reject.
 
-```protobuf
-enum ConfirmationDecision {
-  CONFIRMATION_DECISION_UNSPECIFIED = 0;
-  CONFIRMATION_DECISION_APPROVE = 1;
-  CONFIRMATION_DECISION_REJECT = 2;
-}
-
-message ConfirmRequest {
-  string request_id = 1;
-  ConfirmationDecision decision = 2;
-}
-```
-
-### Ответ
-
-```protobuf
-enum ConfirmationStatus {
-  CONFIRMATION_STATUS_UNSPECIFIED = 0;
-  CONFIRMATION_STATUS_APPLIED = 1;
-  CONFIRMATION_STATUS_REJECTED = 2;
-  CONFIRMATION_STATUS_ERROR = 3;
-}
-
-message ConfirmResponse {
-  string request_id = 1;
-  ConfirmationStatus status = 2;
-  string path = 3;
-  AgentError error = 4;
-}
-```
-
-При `APPROVE` Python повторно проверяет путь и состояние файла, применяет изменение и удаляет
-его из pending-хранилища.
-
-При `REJECT` Python ничего не записывает и удаляет изменение из pending-хранилища.
-
-Повторный вызов `ConfirmChange` с тем же `request_id` возвращает `CHANGE_NOT_FOUND`.
-
-## 7. Health
+## 9. Health
 
 ```protobuf
 message HealthRequest {}
 
 message HealthResponse {
   bool ready = 1;
-  string model = 2;
+  string provider = 2;
+  string model = 3;
 }
 ```
 
-`ready = true` означает, что Python-процесс запущен, конфигурация прочитана и обязательный
-API-токен присутствует. Health-check не должен выполнять запрос к LLM.
+Health-check проверяет запуск Python, конфигурацию и наличие обязательного API-токена. Он не
+должен отправлять запрос в LLM.
 
-## 8. Жизненный цикл запроса
+## 10. Ошибки Python-агента
 
-### Chat и explain_file
-
-```text
-1. Extension отправляет сообщение в Go.
-2. Go создает request_id и ставит запрос в обработку.
-3. Go вызывает Python ProcessRequest.
-4. Python классифицирует запрос и формирует ответ.
-5. Go сохраняет результат и возвращает его Extension.
-```
-
-### Create и edit
-
-```text
-1. Extension отправляет сообщение в Go.
-2. Go создает request_id.
-3. Go вызывает Python ProcessRequest.
-4. Python формирует preview или diff и сохраняет pending-изменение.
-5. Go передает preview или diff в Extension.
-6. Пользователь выбирает approve или reject.
-7. Extension отправляет решение в Go.
-8. Go вызывает Python ConfirmChange.
-9. Python применяет или удаляет изменение.
-10. Go возвращает финальный статус Extension.
-```
-
-## 9. Ошибки
-
-Бизнес-ошибки возвращаются в `AgentError`, а не строкой без кода.
-
-Минимальный список кодов:
+Python возвращает только ошибки своей зоны ответственности:
 
 ```text
 INVALID_REQUEST
+INVALID_REQUEST_TYPE
+INVALID_LLM_RESPONSE
+LLM_UNAVAILABLE
+TARGET_PATH_MISMATCH
+INTERNAL_ERROR
+```
+
+Ошибки файлов и workspace формирует Go:
+
+```text
 PATH_OUTSIDE_WORKSPACE
 FILE_NOT_FOUND
 FILE_ALREADY_EXISTS
 FILE_TOO_LARGE
 BINARY_FILE
-INVALID_LLM_RESPONSE
-LLM_UNAVAILABLE
-CHANGE_NOT_FOUND
 FILE_CHANGED_AFTER_PREVIEW
-INTERNAL_ERROR
+CHANGE_NOT_FOUND
 ```
 
-Использование gRPC status:
+Go не показывает пользователю Python traceback. Полный traceback остается в логах
+Python-сервиса.
 
-- `INVALID_ARGUMENT` — невалидный обязательный параметр;
-- `UNAVAILABLE` — Python-сервис или LLM временно недоступен;
-- `DEADLINE_EXCEEDED` — истек deadline;
-- `INTERNAL` — непредвиденная ошибка сервиса;
-- бизнес-ошибка успешно обработанного RPC передается через `AgentError`.
+## 11. Deadline и повторные вызовы
 
-Go не должен показывать пользователю внутренний traceback Python. Полный traceback остается в
-логах Python-сервиса.
+Рекомендуемый deadline:
 
-## 10. Состояние и ограничения MVP
+- `ClassifyRequest` — 30 секунд;
+- `ExecuteRequest` — 120 секунд;
+- `Health` — 3 секунды.
 
-Pending-изменения хранятся в памяти Python-процесса:
-
-```text
-request_id -> prepared change
-```
-
-Следствия для MVP:
-
-- используется один экземпляр Python-сервиса;
-- перезапуск Python удаляет неподтвержденные изменения;
-- Go должен считать такие запросы завершившимися ошибкой;
-- горизонтальное масштабирование без общего хранилища не поддерживается;
-- pending-изменения должны удаляться по TTL, рекомендуемое значение — 15 минут.
-
-Перед применением edit Python должен проверить, что исходный файл не изменился после создания
-preview. Для этого можно сохранить SHA-256 исходного содержимого и сравнить его в
-`ConfirmChange`.
-
-## 11. Безопасность файлов
-
-Python обязан перед каждым чтением и изменением:
-
-- нормализовать `workspace_root`;
-- разрешить symlink через `Path.resolve()`;
-- проверить, что итоговый путь находится внутри workspace;
-- отклонить бинарный файл;
-- проверить лимит размера файла;
-- не перезаписывать существующий файл в сценарии create;
-- не создавать и не изменять файл до подтверждения пользователя.
-
-Go не должен самостоятельно формировать абсолютный путь из ответа LLM. В gRPC-ответе Python
-возвращает только нормализованный относительный `path`.
+Автоматический retry LLM-запросов необходимо согласовать отдельно. Повтор `ExecuteRequest`
+может потратить токены и вернуть отличающийся результат, поэтому Go не должен повторять его
+без ограничения количества попыток.
 
 ## 12. Что осталось реализовать в Python
 
-До подключения Go необходимо:
+1. Создать транспортонезависимый сервис с методами `classify_request` и `execute_request`.
+2. Добавить Pydantic-схемы запросов и ответов из этого документа.
+3. Вызывать существующие orchestrator и scenarios без `AgentRunner` и файловых tools.
+4. Добавить структурированные ошибки LLM-слоя.
+5. После согласования `proto/agent.proto` добавить тонкий gRPC-адаптер.
+6. Добавить тесты сервиса и gRPC без реальных LLM-запросов.
 
-1. Создать транспортонезависимый `AgentService` с методами `process_request` и
-   `confirm_change`.
-2. Перенести pending-хранилище из `agent/bridge.py` в `AgentService`.
-3. Добавить Pydantic-схемы, соответствующие сообщениям из этого документа.
-4. Добавить структурированные коды ошибок.
-5. Добавить проверку размера и бинарного содержимого файла.
-6. Добавить SHA-256 проверку перед применением edit.
-7. Добавить TTL для pending-изменений.
-8. После утверждения `.proto` реализовать Python gRPC-адаптер над `AgentService`.
-9. Добавить интеграционные тесты gRPC без реального вызова LLM.
-
-Существующие orchestrator, scenarios, prompts, LLM client, path validation и diff остаются без
-архитектурных изменений.
+Существующие `AgentRunner`, CLI, bridge и Python file tools остаются только для локальной
+отладки и не являются частью контракта с Go.
 
 ## 13. Что осталось реализовать в Go
 
-Go-разработчику необходимо:
-
-1. Согласовать и добавить общий `proto/agent.proto`.
+1. Добавить и согласовать `proto/agent.proto`.
 2. Сгенерировать Go gRPC-клиент.
-3. Добавить конфигурацию `AGENT_GRPC_ADDR`.
-4. Проверять Health Python-сервиса.
-5. Передавать `request_id`, сообщение, workspace и выбранный файл в `ProcessRequest`.
-6. Хранить статусы `processing`, `waiting_confirmation`, `success`, `error`.
-7. Передавать approve/reject в `ConfirmChange`.
-8. Настроить deadlines и обработку недоступности Python.
-9. Возвращать Extension ответы, preview, diff и структурированные ошибки.
+3. Реализовать проверку границ workspace и symlink.
+4. Реализовать чтение, создание и замену файлов.
+5. Реализовать лимит размера и проверку бинарных файлов.
+6. Реализовать построение diff.
+7. Реализовать pending-хранилище и approve/reject.
+8. Реализовать SHA-256 проверку файла перед apply.
+9. Добавить конфигурацию адреса Python-сервиса и deadlines.
+10. Преобразовывать gRPC-ответ Python в API-ответ для Extension.
 
 ## 14. Изменения в VS Code Extension
 
-После подключения Go расширение больше не должно запускать `python -m agent.bridge`.
+После подключения Go расширение перестает запускать `python -m agent.bridge`.
 
-Текущий `extension/src/agentProcess.ts` заменяется HTTP/WebSocket-клиентом Go backend.
-Остальной UI — сообщения, preview, diff и кнопки подтверждения — можно сохранить.
+Текущий `extension/src/agentProcess.ts` заменяется клиентом Go API. Чатовый UI, preview, diff
+и кнопки подтверждения можно оставить.
 
-## 15. Критерий готовности интеграции
+## 15. Критерий готовности
 
-Интеграция считается готовой, когда через цепочку Extension -> Go -> Python стабильно проходят
-четыре сценария:
+Интеграция готова, когда через Extension -> Go -> Python проходят четыре сценария:
 
-1. Обычный вопрос возвращает текстовый ответ.
-2. Запрос по файлу возвращает объяснение.
-3. Создание показывает preview и записывает файл только после approve.
-4. Изменение показывает diff и записывает файл только после approve.
+1. Chat возвращает ответ.
+2. Explain получает проверенное Go содержимое файла и возвращает объяснение.
+3. Create показывает preview и создает файл в Go только после approve.
+4. Edit показывает сформированный Go diff и изменяет файл только после approve.
 
-Дополнительно должны проходить проверки выхода за workspace, reject, повторного confirm,
-недоступного Python-сервиса и изменения файла после preview.
+Также проверяются выход за workspace, symlink, reject, повторный approve, изменение файла после
+preview, невалидный ответ LLM и недоступность Python-сервиса.
