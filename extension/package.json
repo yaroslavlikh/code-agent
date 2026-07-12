@@ -1,0 +1,78 @@
+{
+  "name": "code-agent",
+  "displayName": "Code Agent",
+  "description": "Локальный AI-агент для работы с файлами текущего workspace",
+  "version": "0.1.0",
+  "publisher": "code-agent-local",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other",
+    "Machine Learning"
+  ],
+  "activationEvents": [
+    "onView:codeAgent.chat"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "codeAgent.newChat",
+        "title": "Code Agent: Новый чат",
+        "icon": "$(clear-all)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "codeAgent",
+          "title": "Code Agent",
+          "icon": "media/activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "codeAgent": [
+        {
+          "type": "webview",
+          "id": "codeAgent.chat",
+          "name": "Chat",
+          "icon": "$(comment-discussion)"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "codeAgent.newChat",
+          "when": "view == codeAgent.chat",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Code Agent",
+      "properties": {
+        "codeAgent.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Путь к Python с установленными зависимостями агента. Пустое значение использует .venv текущего workspace."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "node esbuild.js",
+    "watch": "node esbuild.js --watch",
+    "check": "tsc --noEmit",
+    "package": "npm run check && npm run compile && vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.95.0",
+    "@vscode/vsce": "^3.6.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

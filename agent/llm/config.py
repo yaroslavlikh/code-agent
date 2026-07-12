@@ -15,6 +15,16 @@ def load_llm_config() -> dict:
 
 def load_orchestrator_llm_config() -> dict:
     config = load_llm_config()
-    config["model_name"] = os.getenv("GEMINI_ORCHESTRATOR_MODEL", "gemini-2.0-flash")
+    config["model_name"] = os.getenv("GEMINI_ORCHESTRATOR_MODEL", "gemini-2.5-flash-lite")
+
+    return config
+
+
+def load_agent_llm_config() -> dict:
+    config = load_llm_config()
+    config["model_name"] = os.getenv(
+        "GEMINI_AGENT_MODEL",
+        os.getenv("GEMINI_ORCHESTRATOR_MODEL", "gemini-2.5-flash-lite"),
+    )
 
     return config
