@@ -101,14 +101,27 @@ func (s *Server) handleResult() http.HandlerFunc {
 
 	return func(w http.ResponseWriter, r *http.Request) {
 		vars := mux.Vars(r)
-		_ = vars["req_id"]
+		req_id := vars["req_id"]
+
+		res, err := s.service.ResultQuestion(req_id)
+		if err != nil {
+			s.log.Error().Err(err).Msg("reqult request")
+			w.WriteHeader(http.StatusOK)
+			json.NewEncoder(w).Encode(
+				map[string]string{
+					"status": "not ready",
+				},
+			)
+			return
+		}
 
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(
-			map[string]string{
-				"status": "ok",
-			},
-		)
+		err = json.NewEncoder(w).Encode(res)
+		if err != nil {
+			s.log.Error().Err(err).Msgf("Error while encoding response")
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 }
 
@@ -120,6 +133,8 @@ func (s *Server) handleUpdate() http.HandlerFunc {
 		var req service.UpdateRequest
 		decoder := json.NewDecoder(r.Body)
 		err := decoder.Decode(&req)
+
+		s.log.Debug().Str("req_id", req_id).Str("explanation", req.Explanation).Msg("Received update")
 
 		err = s.service.ProcessUpdate(req_id, &req)
 		if err != nil {

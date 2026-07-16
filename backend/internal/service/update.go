@@ -8,6 +8,7 @@ import (
 
 type Updater interface {
 	Add(req_id string, req *UpdateResponce) error
+	Get(req_id string) (*UpdateResponce, error)
 }
 
 type JsonUpdater struct {
@@ -34,4 +35,21 @@ func (u *JsonUpdater) Add(req_id string, req *UpdateResponce) error {
 	}
 
 	return nil
+}
+
+func (u *JsonUpdater) Get(req_id string) (*UpdateResponce, error) {
+	file, err := os.Open(fmt.Sprintf("%s%s.json", u.basePath, req_id))
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	var res UpdateResponce
+	encoder := json.NewDecoder(file)
+	err = encoder.Decode(&res)
+	if err != nil {
+		return nil, err
+	}
+
+	return &res, nil
 }

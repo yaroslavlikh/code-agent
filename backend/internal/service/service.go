@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 
 	"github.com/yaroslavlikh/code-agent/backend/internal/client"
 	"github.com/yaroslavlikh/code-agent/backend/internal/logger"
@@ -41,13 +42,21 @@ func (s *Service) ProcessQuestion(ctx context.Context, message, workspaceRoot, s
 	return req_id, nil
 }
 
-func (s *Service) ResultQuestion(request_id string) error {
-	_, err := s.queue.Check(request_id)
+func (s *Service) ResultQuestion(request_id string) (*UpdateResponce, error) {
+	status, err := s.queue.Check(request_id)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if status != "waiting_confirmation" {
+		return nil, errors.New("request is not waiting confirmation")
 	}
 
-	return nil
+	res, err := s.updater.Get(request_id)
+	if err != nil {
+		return nil, err
+	}
+
+	return res, nil
 }
 
 func (s *Service) ProcessUpdate(req_id string, req *UpdateRequest) error {

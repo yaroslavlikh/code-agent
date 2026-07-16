@@ -69,7 +69,7 @@ func (c *Client) CallOrchestrator(ctx context.Context, requestId, message, works
 		return "", err
 	}
 
-	resp, err := c.post(ctx, "/q", nil)
+	resp, err := c.post(ctx, "/q", &buf)
 	if err != nil {
 		return "", err
 	}
