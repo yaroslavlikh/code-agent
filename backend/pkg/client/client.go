@@ -7,41 +7,44 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"time"
 
-	"github.com/yaroslavlikh/code-agent/backend/internal/logger"
+	"github.com/yaroslavlikh/code-agent/backend/pkg/logger"
 )
 
 type Client struct {
 	*http.Client
-	baseURL string
-	logger  *logger.Logger
+	config *Config
+	logger *logger.Logger
 }
 
-func NewClient(logger *logger.Logger) *Client {
+func NewClient(config *Config, logger *logger.Logger) *Client {
+	if config == nil {
+		config = DefaultConfig()
+	}
+
 	transport := &http.Transport{
-		MaxIdleConns:        50,
-		MaxIdleConnsPerHost: 30,
-		IdleConnTimeout:     90 * time.Second,
+		MaxIdleConns:        config.MaxIdleConns,
+		MaxIdleConnsPerHost: config.MaxIdleConnsPerHost,
+		IdleConnTimeout:     config.IdleConnTimeout,
 
 		DialContext: (&net.Dialer{
-			Timeout:   30 * time.Second,
-			KeepAlive: 30 * time.Second,
+			Timeout:   config.DialTimeout,
+			KeepAlive: config.KeepAlive,
 		}).DialContext,
 
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 10 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
+		TLSHandshakeTimeout:   config.TLSHandshakeTimeout,
+		ResponseHeaderTimeout: config.ResponseHeaderTimeout,
+		ExpectContinueTimeout: config.ExpectContinueTimeout,
 
 		DisableCompression: false,
 	}
 	return &Client{
 		Client: &http.Client{
 			Transport: transport,
-			Timeout:   10 * time.Second,
+			Timeout:   config.Timeout,
 		},
-		baseURL: "http://localhost:8080",
-		logger:  logger,
+		config: config,
+		logger: logger,
 	}
 }
 
@@ -99,7 +102,7 @@ func (c *Client) post(ctx context.Context, url string, body io.Reader) (*http.Re
 }
 
 func (c *Client) doRequest(ctx context.Context, method, url string, body io.Reader) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+url, body)
+	req, err := http.NewRequestWithContext(ctx, method, c.config.BaseURL+url, body)
 	if err != nil {
 		return nil, err
 	}

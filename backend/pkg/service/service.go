@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/yaroslavlikh/code-agent/backend/internal/client"
-	"github.com/yaroslavlikh/code-agent/backend/internal/logger"
+	"github.com/yaroslavlikh/code-agent/backend/pkg/client"
+	"github.com/yaroslavlikh/code-agent/backend/pkg/logger"
 )
 
 type Service struct {
@@ -33,7 +33,9 @@ func (s *Service) ProcessQuestion(ctx context.Context, message, workspaceRoot, s
 		status, err := s.Client.CallOrchestrator(ctx,
 			req_id, message, workspaceRoot, selectedFile, metadata)
 		if err != nil {
-			s.log.Error().Err(err).Msg("Failed to call orchestrator")
+			if ctx.Err() == nil {
+				s.log.Error().Err(err).Msg("Failed to call orchestrator")
+			}
 		}
 
 		s.queue.Set(req_id, status)

@@ -37,6 +37,10 @@ func NewQueue(queue_path string) (*Queue, error) {
 	decoder := json.NewDecoder(file)
 	decoder.Decode(&queue)
 
+	if queue == nil {
+		queue = make(map[string]string)
+	}
+
 	return &Queue{
 		queue:      queue,
 		Queue_path: queue_path,

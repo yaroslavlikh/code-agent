@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/gorilla/mux"
-	"github.com/yaroslavlikh/code-agent/backend/internal/logger"
-	"github.com/yaroslavlikh/code-agent/backend/internal/service"
+	"github.com/yaroslavlikh/code-agent/backend/pkg/logger"
+	"github.com/yaroslavlikh/code-agent/backend/pkg/service"
 )
 
 type Server struct {
@@ -29,11 +30,32 @@ func NewServer(service *service.Service, logger *logger.Logger, config *Config) 
 	}
 }
 
-func (s *Server) Start(ctx context.Context) error {
+func (s *Server) Start(ctx context.Context) {
 	s.configureRouter(ctx)
 
 	s.log.Info().Msg("Starting server...")
-	return http.ListenAndServe(s.config.Bindaddr, s.router)
+	server := http.Server{
+		Addr:    s.config.Bindaddr,
+		Handler: s.router,
+	}
+
+	go func() {
+		err := server.ListenAndServe()
+		if err != nil {
+			s.log.Error().Err(err).Msg("")
+			panic(err)
+		}
+	}()
+
+	<-ctx.Done()
+	s.log.Info().Msg("Shutting down server...")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		s.log.Error().Err(err).Msg("Server shutdown failed")
+	}
 }
 
 func (s *Server) configureRouter(ctx context.Context) {
