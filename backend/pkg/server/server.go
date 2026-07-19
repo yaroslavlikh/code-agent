@@ -42,7 +42,7 @@ func (s *Server) Start(ctx context.Context) {
 
 	go func() {
 		err := server.ListenAndServe()
-		if err != nil {
+		if err != nil && err != http.ErrServerClosed {
 			s.log.Error().Err(err).Msg("")
 			panic(err)
 		}
