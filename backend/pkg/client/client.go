@@ -11,6 +11,7 @@ import (
 	"github.com/yaroslavlikh/code-agent/backend/pkg/logger"
 )
 
+// Client предоставляет интерфейс для взаимодействия с внешним API оркестратора.
 type Client struct {
 	*http.Client
 	config *Config

@@ -6,6 +6,14 @@ import (
 	"os"
 )
 
+// QueueManager определяет интерфейс для управления очередью запросов.
+type QueueManager interface {
+	Add() (string, error)
+	Check(req_id string) (string, error)
+	Set(req_id string, status string) error
+}
+
+// Queue управляет очередью запросов, отслеживая их статусы и сохраняя состояние в JSON-файл.
 type Queue struct {
 	Queue_path string
 	queue      map[string]string

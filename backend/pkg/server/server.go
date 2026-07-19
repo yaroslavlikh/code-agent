@@ -12,6 +12,7 @@ import (
 	"github.com/yaroslavlikh/code-agent/backend/pkg/service"
 )
 
+// Server представляет HTTP-сервер бэкенда, отвечающий за маршрутизацию и обработку API-запросов.
 type Server struct {
 	router  *mux.Router
 	log     *logger.Logger
@@ -63,6 +64,7 @@ func (s *Server) configureRouter(ctx context.Context) {
 
 	s.router.HandleFunc("/q", s.handleQuestion(ctx)).Methods("POST")
 	s.router.HandleFunc("/result/{req_id}", s.handleResult()).Methods("GET")
+	s.router.HandleFunc("/result/{req_id}", s.handleResultConfirm()).Methods("POST")
 
 	s.router.HandleFunc("/update/{req_id}", s.handleUpdate()).Methods("POST")
 }
@@ -144,6 +146,31 @@ func (s *Server) handleResult() http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+	}
+}
+
+func (s *Server) handleResultConfirm() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req service.ResultConfirmResponce
+		decoder := json.NewDecoder(r.Body)
+		if err := decoder.Decode(&req); err != nil {
+			s.log.Error().Err(err).Msg("Failed to decode confirm request")
+			http.Error(w, "Invalid json: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		if err := s.service.ConfirmResult(&req); err != nil {
+			s.log.Error().Err(err).Msg("Failed to confirm result")
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(
+			map[string]string{
+				"status": "ok",
+			},
+		)
 	}
 }
 

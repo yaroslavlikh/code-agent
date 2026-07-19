@@ -2,6 +2,7 @@ package client
 
 import "time"
 
+// Config содержит настройки HTTP-клиента для взаимодействия с оркестратором.
 type Config struct {
 	BaseURL               string        `toml:"base_url"`
 	Timeout               time.Duration `toml:"timeout"`

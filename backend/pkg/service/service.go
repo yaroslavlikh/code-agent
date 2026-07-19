@@ -3,19 +3,21 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/yaroslavlikh/code-agent/backend/pkg/client"
 	"github.com/yaroslavlikh/code-agent/backend/pkg/logger"
 )
 
+// Service содержит бизнес-логику бэкенда, координируя работу с очередью, клиентом оркестратора и механизмом обновления результатов.
 type Service struct {
 	log     *logger.Logger
 	Client  *client.Client
-	queue   *Queue
+	queue   QueueManager
 	updater Updater
 }
 
-func NewService(client *client.Client, queue *Queue, logger *logger.Logger) *Service {
+func NewService(client *client.Client, queue QueueManager, logger *logger.Logger) *Service {
 	return &Service{
 		Client:  client,
 		log:     logger,
@@ -86,4 +88,20 @@ func (s *Service) ProcessUpdate(req_id string, req *UpdateRequest) error {
 	}
 
 	return nil
+}
+
+func (s *Service) ConfirmResult(responce *ResultConfirmResponce) error {
+	_, err := s.queue.Check(responce.Request_id)
+	if err != nil {
+		return err
+	}
+	switch responce.Status {
+	case "approve":
+		return nil
+	case "reject":
+
+		return nil
+	default:
+		return fmt.Errorf("Unknown status: %s", responce.Status)
+	}
 }

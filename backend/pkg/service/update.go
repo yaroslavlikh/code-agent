@@ -6,11 +6,13 @@ import (
 	"os"
 )
 
+// Updater определяет интерфейс для сохранения и получения результатов обработки запросов.
 type Updater interface {
 	Add(req_id string, req *UpdateResponce) error
 	Get(req_id string) (*UpdateResponce, error)
 }
 
+// JsonUpdater реализует интерфейс Updater, сохраняя результаты в виде JSON-файлов на диске.
 type JsonUpdater struct {
 	basePath string
 }

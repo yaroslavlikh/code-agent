@@ -28,3 +28,8 @@ type ResultResponce struct {
 	New_content  string `json:"content"`
 	Message      string `json:"message"`
 }
+
+type ResultConfirmResponce struct {
+	Request_id string `json:"request_id"`
+	Status     string `json:"status"`
+}
