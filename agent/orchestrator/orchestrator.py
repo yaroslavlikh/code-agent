@@ -1,15 +1,21 @@
+import re
 from pathlib import Path
 
 from agent.llm.client import create_orchestrator_model
+from agent.llm.model import LLMModel
 
 from .schema import OrchestratorDecision, OrchestratorRequest
 
-PROMPT_PATH = (Path(__file__).resolve().parents[1] / "prompts" / "orchestrator.md").resolve()
+AGENT_PATH = Path(__file__).resolve().parent.parent
+PROMPT_PATH = (AGENT_PATH / "prompts" / "orchestrator.md").resolve()
 PROMPT = PROMPT_PATH.read_text(encoding="utf-8")
+JSON_MARKDOWN_BLOCK = re.compile(r"\A```(?:json)?\s*(.*?)\s*```\Z", re.IGNORECASE | re.DOTALL)
 
 
-def classify_request(request: OrchestratorRequest) -> OrchestratorDecision:
-    model = create_orchestrator_model()
+def classify_request(
+    request: OrchestratorRequest, model: LLMModel | None = None
+) -> OrchestratorDecision:
+    model = model or create_orchestrator_model()
 
     response = model.generate_content(contents=build_prompt(request))
 
@@ -30,8 +36,7 @@ def build_prompt(request: OrchestratorRequest) -> str:
 
 def strip_json_markdown(text: str) -> str:
     text = text.strip()
-    if text.startswith("```json"):
-        return text.removeprefix("```json").removesuffix("```").strip()
-    if text.startswith("```"):
-        return text.removeprefix("```").removesuffix("```").strip()
+    match = JSON_MARKDOWN_BLOCK.fullmatch(text)
+    if match:
+        return match.group(1).strip()
     return text

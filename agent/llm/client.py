@@ -1,4 +1,5 @@
-from .config import load_llm_config, load_orchestrator_llm_config
+from .config import load_agent_llm_config, load_llm_config, load_orchestrator_llm_config
+from .model import LLMModel
 
 
 class GeminiModel:
@@ -31,5 +32,9 @@ def create_gemini_model(config: dict) -> GeminiModel:
     return GeminiModel(client=client, model_name=config["model_name"])
 
 
-def create_orchestrator_model() -> GeminiModel:
+def create_orchestrator_model() -> LLMModel:
     return create_gemini_model(load_orchestrator_llm_config())
+
+
+def create_agent_model() -> LLMModel:
+    return create_gemini_model(load_agent_llm_config())
